@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-linux:
+    name: TradingCore tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path TradingCore 2>&1 | tee core-tests.log
+      - name: Summarise
+        if: always()
+        run: |
+          SUMMARY=$(grep -E "Executed [0-9]+ tests" core-tests.log | tail -1 || true)
+          echo "::notice title=TradingCore (Linux)::${SUMMARY}"
+
+  backend:
+    name: Backend tests (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test backend/test/ 2>&1 | tee backend-tests.log
+      - name: Summarise
+        if: always()
+        run: |
+          echo "::notice title=Backend tests::$(grep -E '^# (tests|pass|fail)' backend-tests.log | tr '\n' ' ')"
+
+  ios:
+    name: iOS app build + unit & UI tests (Xcode, iPhone Simulator)
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          LATEST=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$LATEST"
+          echo "::notice title=Toolchain::$(xcodebuild -version | tr '\n' ' ')"
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          xcrun simctl list devices available -j > devices.json
+          UDID=$(python3 - <<'PY'
+          import json
+          d = json.load(open("devices.json"))["devices"]
+          c = [(rt, x) for rt, xs in d.items() if "iOS" in rt for x in xs if x["name"].startswith("iPhone")]
+          c.sort(key=lambda p: (p[0], p[1]["name"]))
+          rt, dev = c[-1]
+          print(dev["udid"])
+          PY
+          )
+          NAME=$(xcrun simctl list devices | grep "$UDID" | head -1)
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Simulator::$NAME"
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project TradeDesk.xcodeproj -scheme TradeDesk \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | xcbeautify --renderer github-actions
+      - name: Run unit + UI tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project TradeDesk.xcodeproj -scheme TradeDesk \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath DerivedData \
+            -resultBundlePath TestResults.xcresult 2>&1 | tee test.log | xcbeautify --renderer github-actions
+      - name: Summarise test results
+        if: always()
+        run: |
+          if [ -d TestResults.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path TestResults.xcresult > tests.json || true
+            python3 - <<'PY'
+          import json
+          try:
+              data = json.load(open("tests.json"))
+          except Exception as e:
+              print(f"::warning title=Test summary::could not read results: {e}")
+              raise SystemExit
+          results = []
+          def walk(node):
+              if node.get("nodeType") == "Test Case":
+                  results.append((node.get("name"), node.get("result")))
+              for child in node.get("children", []) or []:
+                  walk(child)
+          for n in data.get("testNodes", []):
+              walk(n)
+          passed = [n for n, r in results if r == "Passed"]
+          failed = [n for n, r in results if r != "Passed"]
+          print(f"::notice title=iOS tests: {len(passed)} passed, {len(failed)} not passed::" + "; ".join(f"{n}={r}" for n, r in results))
+          PY
+          fi
+          grep -E "error:|Failing tests|\*\* TEST" test.log | head -40 | sed 's/^/::warning title=test.log::/' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-test-results
+          path: |
+            TestResults.xcresult
+            build.log
+            test.log
+          retention-days: 7

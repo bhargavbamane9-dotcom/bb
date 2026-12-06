@@ -106,18 +106,24 @@ struct InstrumentDetailView: View {
         }
     }
 
+    /// Paper: products in the sample catalog. Live: whatever the connected account can trade (the broker's lists decide).
+    private func offersDerivative(_ kind: InstrumentKind) -> Bool {
+        guard instrument.kind == .stock || instrument.kind == .etf || instrument.kind == .index else { return false }
+        if model.mode == .live { return live.capabilities(instrument.market)?.instrumentKinds.contains(kind) ?? false }
+        return kind == .future ? model.catalog.hasFutures(instrument.id) : model.catalog.hasOptions(instrument.id)
+    }
+
     @ViewBuilder private var derivativesLinks: some View {
-        let underlyingID = instrument.kind == .stock || instrument.kind == .etf || instrument.kind == .index ? instrument.id : nil
-        if let id = underlyingID, model.catalog.hasFutures(id) || model.catalog.hasOptions(id) {
+        if offersDerivative(.future) || offersDerivative(.option) {
             VStack(spacing: 8) {
-                if model.catalog.hasFutures(id) {
+                if offersDerivative(.future) {
                     NavigationLink(value: FuturesRoute(underlying: instrument)) {
                         Label("Futures — choose expiry", systemImage: "calendar").frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("futuresLink")
                 }
-                if model.catalog.hasOptions(id) {
+                if offersDerivative(.option) {
                     NavigationLink(value: OptionChainRoute(underlying: instrument)) {
                         Label("Option chain", systemImage: "square.grid.3x3").frame(maxWidth: .infinity, alignment: .leading)
                     }

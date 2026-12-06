@@ -2,6 +2,9 @@ import XCTest
 
 /// Drives the real app: search → paper limit order → fill → relaunch → position still there,
 /// then futures and option orders in India and the US.
+///
+/// Elements are found by accessibility identifier (or by label for plain text), because SwiftUI list rows
+/// merge their texts into one button whose label is the joined text.
 final class TradeDeskUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -10,24 +13,50 @@ final class TradeDeskUITests: XCTestCase {
         app = XCUIApplication()
     }
 
+    /// On failure, print and attach what was on screen so CI logs show why.
+    override func record(_ issue: XCTIssue) {
+        var issue = issue
+        if let app, app.state == .runningForeground {
+            let tree = app.debugDescription
+            print("UI HIERARCHY AT FAILURE (\(issue.compactDescription)):\n\(tree)\nEND UI HIERARCHY")
+            let attachment = XCTAttachment(string: tree)
+            attachment.name = "UI hierarchy"
+            attachment.lifetime = .keepAlways
+            issue.add(attachment)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.lifetime = .keepAlways
+            issue.add(shot)
+        }
+        super.record(issue)
+    }
+
     private func launch(reset: Bool) {
         app.launchArguments = ["-uiTestingCalmMarket"] + (reset ? ["-uiTestingReset"] : [])
         app.launch()
     }
 
-    private func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
-
-    private func text(_ predicate: String, _ args: CVarArg...) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: predicate, argumentArray: args)).firstMatch
+    private var everything: XCUIElementQuery { app.descendants(matching: .any) }
+    private func element(_ id: String) -> XCUIElement { everything[id].firstMatch }
+    private func element(prefix: String) -> XCUIElement {
+        everything.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
     }
+    private func label(contains text: String) -> XCUIElement {
+        everything.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+    private func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
 
     private func tap(_ e: XCUIElement, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(e.waitForExistence(timeout: timeout), "Missing \(what)", file: file, line: line)
+        if !e.isHittable { scrollTo(e) }
         e.tap()
     }
 
-    /// Scrolls a list until the element is on screen.
-    private func scrollTo(_ e: XCUIElement, maxSwipes: Int = 10) {
+    private func expect(_ e: XCUIElement, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(e.waitForExistence(timeout: timeout), "Missing \(what)", file: file, line: line)
+    }
+
+    /// Scrolls the current list until the element is on screen (List rows are created lazily).
+    private func scrollTo(_ e: XCUIElement, maxSwipes: Int = 12) {
         var swipes = 0
         while !(e.exists && e.isHittable) && swipes < maxSwipes {
             app.swipeUp()
@@ -39,10 +68,10 @@ final class TradeDeskUITests: XCTestCase {
 
     private func tab(_ name: String) { app.tabBars.buttons[name].tap() }
 
-    private func selectMarket(_ label: String) {
+    private func selectMarket(_ text: String) {
         let picker = app.segmentedControls["marketPicker"].firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch.tap()
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "Missing market picker")
+        picker.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.tap()
     }
 
     /// Ticket → review (full contract description shown) → place → done.
@@ -52,51 +81,51 @@ final class TradeDeskUITests: XCTestCase {
             tap(button("limitBidMinus1"), "Bid −1% button", file: file, line: line)
         }
         tap(button("reviewOrderButton"), "Review button", file: file, line: line)
-        XCTAssertTrue(app.staticTexts["reviewContractDescription"].waitForExistence(timeout: 5), file: file, line: line)
+        expect(element("reviewContractDescription"), "full contract description", file: file, line: line)
         tap(button("placeOrderButton"), "Place button", file: file, line: line)
         tap(button("doneButton"), "Done button", file: file, line: line)
     }
 
     func testStockLimitOrderFillsAndSurvivesRelaunch() {
         launch(reset: true)
-        XCTAssertTrue(text("label BEGINSWITH %@", "PAPER TRADING").waitForExistence(timeout: 10), "Paper mode is clearly labelled")
+        expect(label(contains: "PAPER TRADING"), "Paper mode banner")
 
         // 1. Search for a stock.
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
         search.typeText("RELIANCE")
-        tap(app.staticTexts["Reliance Industries"].firstMatch, "search result")
+        tap(label(contains: "Reliance Industries"), "search result")
 
         // Every quote shows exchange, currency, hours and its source label.
-        XCTAssertTrue(text("label BEGINSWITH %@", "NSE · INR · 09:15–15:30 IST").waitForExistence(timeout: 5))
-        XCTAssertTrue(text("label BEGINSWITH %@", "SIMULATED").exists)
+        expect(label(contains: "NSE · INR · 09:15–15:30 IST"), "exchange · currency · hours")
+        expect(label(contains: "SIMULATED"), "price source label")
 
         // 2. Buy limit 1% below the bid: it must rest, not fill.
         tap(button("buyButton"), "Buy")
         placeOrderFromTicket(limitBelowBid: true)
-        XCTAssertTrue(text("label BEGINSWITH %@", "Buy 1 share @").waitForExistence(timeout: 5), "Open order shown on the instrument")
-        XCTAssertFalse(app.staticTexts["Average price"].exists, "Not filled yet")
+        expect(label(contains: "Buy 1 share"), "open order on the instrument")
+        XCTAssertFalse(label(contains: "Average price").exists, "Not filled yet")
 
         // 3. Move the simulated price down; the order fills once the ask reaches the limit.
         for _ in 0..<3 { tap(button("nudgeDown1"), "Move price −1%") }
-        XCTAssertTrue(app.staticTexts["Average price"].waitForExistence(timeout: 10), "Order filled into a position")
+        expect(label(contains: "Average price"), "position after the fill")
 
         tab("Orders")
         app.segmentedControls["ordersSegment"].buttons["History"].tap()
-        XCTAssertTrue(text("label BEGINSWITH %@", "Filled @").waitForExistence(timeout: 5))
+        expect(element("order.RELIANCE.filled"), "filled order in history")
 
         tab("Portfolio")
-        XCTAssertTrue(app.staticTexts["RELIANCE"].waitForExistence(timeout: 5))
+        expect(element(prefix: "position.RELIANCE"), "RELIANCE position")
 
         // 4. Relaunch without resetting: position and order history are restored from disk.
         app.terminate()
         launch(reset: false)
         tab("Portfolio")
-        XCTAssertTrue(app.staticTexts["RELIANCE"].waitForExistence(timeout: 10), "Position survives relaunch")
+        expect(element(prefix: "position.RELIANCE"), "position after relaunch")
         tab("Orders")
         app.segmentedControls["ordersSegment"].buttons["History"].tap()
-        XCTAssertTrue(text("label BEGINSWITH %@", "Filled @").waitForExistence(timeout: 5), "History survives relaunch")
+        expect(element("order.RELIANCE.filled"), "history after relaunch")
     }
 
     func testFuturesAndOptionsInBothMarkets() {
@@ -104,20 +133,20 @@ final class TradeDeskUITests: XCTestCase {
 
         // India: pick a NIFTY future by expiry and buy one lot.
         tab("Markets")
-        let niftyFutures = app.staticTexts["NIFTY futures"]
+        let niftyFutures = element("futures.NIFTY")
         scrollTo(niftyFutures)
         tap(niftyFutures, "NIFTY futures")
-        tap(text("label BEGINSWITH %@ AND label ENDSWITH %@", "NIFTY ", " FUT"), "NIFTY contract")
+        tap(element(prefix: "future.NIFTY"), "NIFTY contract")
         tap(button("buyButton"), "Buy")
         placeOrderFromTicket(limitBelowBid: false)
-        XCTAssertTrue(app.staticTexts["Average price"].waitForExistence(timeout: 5))
+        expect(label(contains: "Average price"), "NIFTY future position")
         back(); back()
 
         // India: NIFTY option chain → tap a call → ticket.
-        let niftyOptions = app.staticTexts["NIFTY options"]
+        let niftyOptions = element("options.NIFTY")
         scrollTo(niftyOptions)
         tap(niftyOptions, "NIFTY options")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chain.call.'")).firstMatch.waitForExistence(timeout: 5))
+        expect(element(prefix: "chain.call."), "call in the chain")
         let call = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chain.call.'")).allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(call, "A call is tappable")
         call?.tap()
@@ -126,18 +155,19 @@ final class TradeDeskUITests: XCTestCase {
 
         // US: ES future (sell) and an AAPL put (buy).
         selectMarket("US")
-        let spxFutures = app.staticTexts["SPX futures"]
+        let spxFutures = element("futures.SPX")
         scrollTo(spxFutures)
         tap(spxFutures, "SPX futures")
-        tap(text("label BEGINSWITH %@", "ES "), "ES contract")
+        tap(element(prefix: "future.ES"), "ES contract")
         tap(button("sellButton"), "Sell")
         placeOrderFromTicket(limitBelowBid: false)
+        expect(label(contains: "Average price"), "ES position")
         back(); back()
 
-        let aaplOptions = app.staticTexts["AAPL options"]
+        let aaplOptions = element("options.AAPL")
         scrollTo(aaplOptions)
         tap(aaplOptions, "AAPL options")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chain.put.'")).firstMatch.waitForExistence(timeout: 5))
+        expect(element(prefix: "chain.put."), "put in the chain")
         let put = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chain.put.'")).allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(put, "A put is tappable")
         put?.tap()
@@ -146,9 +176,10 @@ final class TradeDeskUITests: XCTestCase {
 
         // Portfolio keeps USD and INR separate and lists the new positions.
         tab("Portfolio")
-        XCTAssertTrue(text("label BEGINSWITH %@", "ES ").waitForExistence(timeout: 5), "ES position")
-        XCTAssertTrue(text("label BEGINSWITH %@", "AAPL ").exists, "AAPL option position")
-        XCTAssertTrue(text("label CONTAINS[c] %@", "USD paper account").exists)
-        XCTAssertTrue(text("label CONTAINS[c] %@", "INR paper account").exists)
+        expect(element(prefix: "position.NIFTY"), "NIFTY positions")
+        expect(element(prefix: "position.ES"), "ES position")
+        expect(element(prefix: "position.AAPL"), "AAPL option position")
+        expect(label(contains: "USD paper account"), "USD account")
+        expect(label(contains: "INR paper account"), "INR account")
     }
 }

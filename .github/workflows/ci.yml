@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+defaults:
+  run:
+    # bash -eo pipefail: a failing command piped into tee still fails the step.
+    shell: bash
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -32,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test backend/test/ 2>&1 | tee backend-tests.log
+      - run: cd backend && node --test test/*.test.mjs 2>&1 | tee ../backend-tests.log
       - name: Summarise
         if: always()
         run: |
@@ -49,6 +54,8 @@ jobs:
           LATEST=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
           sudo xcode-select -s "$LATEST"
           echo "::notice title=Toolchain::$(xcodebuild -version | tr '\n' ' ')"
+      - name: TradingCore tests on macOS (Apple Foundation)
+        run: swift test --package-path TradingCore 2>&1 | tee core-macos.log | tail -5
       - name: Pick an iPhone simulator
         id: sim
         run: |
@@ -103,6 +110,11 @@ jobs:
           PY
           fi
           grep -E "error:|Failing tests|\*\* TEST" test.log | head -40 | sed 's/^/::warning title=test.log::/' || true
+          if grep -q "UI HIERARCHY AT FAILURE" test.log; then
+            echo "::group::UI hierarchy at first failure"
+            sed -n '/UI HIERARCHY AT FAILURE/,/END UI HIERARCHY/p' test.log | head -400
+            echo "::endgroup::"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

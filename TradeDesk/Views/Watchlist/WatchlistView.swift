@@ -58,11 +58,17 @@ struct WatchlistView: View {
                 }
                 .onDelete { model.removeFromWatchlist(at: $0, in: model.market) }
                 .onMove { model.moveWatchlist(from: $0, to: $1, in: model.market) }
+            } header: {
+                // Edit lives here rather than in a bottom toolbar, which would sit under the tab bar.
+                HStack {
+                    Text("\(model.market.flag) \(model.market.shortName)")
+                    Spacer()
+                    EditButton().textCase(nil).font(.subheadline)
+                }
             } footer: {
-                Text("Saved on this iPhone. Swipe left to remove.")
+                Text("Saved on this iPhone. Swipe left to remove; tap Edit to reorder.")
             }
         }
-        .toolbar { ToolbarItem(placement: .bottomBar) { EditButton() } }
     }
 
     private var searchResults: some View {

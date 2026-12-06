@@ -45,26 +45,71 @@ final class TradeDeskUITests: XCTestCase {
     }
     private func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
 
-    private func tap(_ e: XCUIElement, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+    /// Waits for the element (scrolling to create lazily-built rows), brings it fully on screen, then taps it.
+    /// Pass `pinned: true` for buttons in a bar pinned to the bottom (Buy/Sell, Review, Place, Done): they never scroll.
+    private func tap(_ e: XCUIElement, _ what: String, pinned: Bool = false, timeout: TimeInterval = 10,
+                     file: StaticString = #filePath, line: UInt = #line) {
+        if !pinned, !e.waitForExistence(timeout: min(timeout, 3)) { reveal(e) }
         XCTAssertTrue(e.waitForExistence(timeout: timeout), "Missing \(what)", file: file, line: line)
-        if !e.isHittable { scrollTo(e) }
+        if !pinned { reveal(e) }
         e.tap()
     }
 
     private func expect(_ e: XCUIElement, _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+        if !e.waitForExistence(timeout: min(timeout, 3)) { reveal(e) }
         XCTAssertTrue(e.waitForExistence(timeout: timeout), "Missing \(what)", file: file, line: line)
     }
 
-    /// Scrolls the current list until the element is on screen (List rows are created lazily).
-    private func scrollTo(_ e: XCUIElement, maxSwipes: Int = 12) {
-        var swipes = 0
-        while !(e.exists && e.isHittable) && swipes < maxSwipes {
-            app.swipeUp()
-            swipes += 1
+    /// Scrolls in small steps until the element exists and sits in the visible area: below the navigation bar and
+    /// above anything pinned at the bottom (the Buy/Sell bar, the tab bar). A tap on a covered element would land on
+    /// whatever covers it.
+    private func reveal(_ e: XCUIElement, maxSteps: Int = 14) {
+        // Lazily-built rows only exist near the screen: look below first, then above.
+        var steps = 0
+        while !e.exists && steps < maxSteps { drag(by: -220); steps += 1 }
+        steps = 0
+        while !e.exists && steps < maxSteps { drag(by: 220); steps += 1 }
+        for _ in 0..<maxSteps {
+            let window = app.windows.firstMatch.frame
+            var bottom = window.maxY
+            let pinned = ["buyButton", "reviewOrderButton", "placeOrderButton", "doneButton"].map { app.buttons[$0].firstMatch }
+            for cover in [app.tabBars.firstMatch] + pinned where cover.exists && cover.isHittable {
+                let f = cover.frame
+                // Only bars pinned to the lower half count, and never the element itself.
+                if f.minY > window.midY && !(e.exists && e.frame == f) { bottom = min(bottom, f.minY - 6) }
+            }
+            let nav = app.navigationBars.firstMatch
+            let top = nav.exists ? nav.frame.maxY : window.minY
+            if !e.exists || e.frame.maxY > bottom {
+                drag(by: -180)
+            } else if e.frame.minY < top {
+                drag(by: 140)
+            } else {
+                return
+            }
         }
     }
 
-    private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+    /// A controlled scroll: positive dy moves content down (reveals what's above), negative reveals what's below.
+    private func drag(by dy: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy < 0 ? 0.62 : 0.38))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)))
+    }
+
+    private func back() {
+        let named = app.navigationBars.buttons["BackButton"].firstMatch
+        (named.exists ? named : app.navigationBars.buttons.element(boundBy: 0)).tap()
+    }
+
+    /// The first button with this identifier prefix that is fully visible (not under the tab bar or navigation bar).
+    private func firstVisibleButton(prefix: String) -> XCUIElement? {
+        let tabs = app.tabBars.firstMatch
+        let bottom = tabs.exists ? tabs.frame.minY - 6 : app.windows.firstMatch.frame.maxY
+        let nav = app.navigationBars.firstMatch
+        let top = nav.exists ? nav.frame.maxY : 0
+        return app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex
+            .first { $0.isHittable && $0.frame.minY > top && $0.frame.maxY < bottom }
+    }
 
     private func tab(_ name: String) { app.tabBars.buttons[name].tap() }
 
@@ -80,10 +125,10 @@ final class TradeDeskUITests: XCTestCase {
             tap(app.segmentedControls["typePicker"].buttons["Limit"], "Limit segment", file: file, line: line)
             tap(button("limitBidMinus1"), "Bid −1% button", file: file, line: line)
         }
-        tap(button("reviewOrderButton"), "Review button", file: file, line: line)
+        tap(button("reviewOrderButton"), "Review button", pinned: true, file: file, line: line)
         expect(element("reviewContractDescription"), "full contract description", file: file, line: line)
-        tap(button("placeOrderButton"), "Place button", file: file, line: line)
-        tap(button("doneButton"), "Done button", file: file, line: line)
+        tap(button("placeOrderButton"), "Place button", pinned: true, file: file, line: line)
+        tap(button("doneButton"), "Done button", pinned: true, file: file, line: line)
     }
 
     func testStockLimitOrderFillsAndSurvivesRelaunch() {
@@ -102,7 +147,7 @@ final class TradeDeskUITests: XCTestCase {
         expect(label(contains: "SIMULATED"), "price source label")
 
         // 2. Buy limit 1% below the bid: it must rest, not fill.
-        tap(button("buyButton"), "Buy")
+        tap(button("buyButton"), "Buy", pinned: true)
         placeOrderFromTicket(limitBelowBid: true)
         expect(label(contains: "Buy 1 share"), "open order on the instrument")
         XCTAssertFalse(label(contains: "Average price").exists, "Not filled yet")
@@ -113,7 +158,7 @@ final class TradeDeskUITests: XCTestCase {
 
         tab("Orders")
         app.segmentedControls["ordersSegment"].buttons["History"].tap()
-        expect(element("order.RELIANCE.filled"), "filled order in history")
+        expect(element(prefix: "order.RELIANCE.filled"), "filled order in history")
 
         tab("Portfolio")
         expect(element(prefix: "position.RELIANCE"), "RELIANCE position")
@@ -125,7 +170,7 @@ final class TradeDeskUITests: XCTestCase {
         expect(element(prefix: "position.RELIANCE"), "position after relaunch")
         tab("Orders")
         app.segmentedControls["ordersSegment"].buttons["History"].tap()
-        expect(element("order.RELIANCE.filled"), "history after relaunch")
+        expect(element(prefix: "order.RELIANCE.filled"), "history after relaunch")
     }
 
     func testFuturesAndOptionsInBothMarkets() {
@@ -134,20 +179,18 @@ final class TradeDeskUITests: XCTestCase {
         // India: pick a NIFTY future by expiry and buy one lot.
         tab("Markets")
         let niftyFutures = element("futures.NIFTY")
-        scrollTo(niftyFutures)
         tap(niftyFutures, "NIFTY futures")
         tap(element(prefix: "future.NIFTY"), "NIFTY contract")
-        tap(button("buyButton"), "Buy")
+        tap(button("buyButton"), "Buy", pinned: true)
         placeOrderFromTicket(limitBelowBid: false)
         expect(label(contains: "Average price"), "NIFTY future position")
         back(); back()
 
         // India: NIFTY option chain → tap a call → ticket.
         let niftyOptions = element("options.NIFTY")
-        scrollTo(niftyOptions)
         tap(niftyOptions, "NIFTY options")
         expect(element(prefix: "chain.call."), "call in the chain")
-        let call = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chain.call.'")).allElementsBoundByIndex.first { $0.isHittable }
+        let call = firstVisibleButton(prefix: "chain.call.")
         XCTAssertNotNil(call, "A call is tappable")
         call?.tap()
         placeOrderFromTicket(limitBelowBid: false)
@@ -155,31 +198,31 @@ final class TradeDeskUITests: XCTestCase {
 
         // US: ES future (sell) and an AAPL put (buy).
         selectMarket("US")
+        for _ in 0..<4 { drag(by: 300) } // back to the top of the Markets list
         let spxFutures = element("futures.SPX")
-        scrollTo(spxFutures)
         tap(spxFutures, "SPX futures")
         tap(element(prefix: "future.ES"), "ES contract")
-        tap(button("sellButton"), "Sell")
+        tap(button("sellButton"), "Sell", pinned: true)
         placeOrderFromTicket(limitBelowBid: false)
         expect(label(contains: "Average price"), "ES position")
         back(); back()
 
         let aaplOptions = element("options.AAPL")
-        scrollTo(aaplOptions)
         tap(aaplOptions, "AAPL options")
         expect(element(prefix: "chain.put."), "put in the chain")
-        let put = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chain.put.'")).allElementsBoundByIndex.first { $0.isHittable }
+        let put = firstVisibleButton(prefix: "chain.put.")
         XCTAssertNotNil(put, "A put is tappable")
         put?.tap()
         placeOrderFromTicket(limitBelowBid: false)
         back()
 
-        // Portfolio keeps USD and INR separate and lists the new positions.
+        // Portfolio keeps USD and INR separate and lists the new positions (checked in on-screen order: the
+        // selected market's account comes first).
         tab("Portfolio")
-        expect(element(prefix: "position.NIFTY"), "NIFTY positions")
+        expect(label(contains: "USD paper account"), "USD account")
         expect(element(prefix: "position.ES"), "ES position")
         expect(element(prefix: "position.AAPL"), "AAPL option position")
-        expect(label(contains: "USD paper account"), "USD account")
         expect(label(contains: "INR paper account"), "INR account")
+        expect(element(prefix: "position.NIFTY"), "NIFTY positions")
     }
 }

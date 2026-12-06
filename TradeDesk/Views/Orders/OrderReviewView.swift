@@ -52,7 +52,17 @@ struct OrderReviewView: View {
                     liveCostRows
                 }
             }
-            if model.mode == .paper { paperSection } else { liveSection }
+            if model.mode == .paper {
+                Section {} footer: {
+                    Text("Paper orders fill against simulated prices. A buy limit never fills above its limit; a sell limit never fills below it.")
+                }
+            } else {
+                liveSection
+            }
+        }
+        // The paper action stays pinned at the bottom so it's reachable without scrolling on small phones.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.mode == .paper { paperActionBar }
         }
         .navigationTitle("Review order")
         .navigationBarTitleDisplayMode(.inline)
@@ -69,8 +79,8 @@ struct OrderReviewView: View {
 
     // MARK: Paper
 
-    @ViewBuilder private var paperSection: some View {
-        Section {
+    private var paperActionBar: some View {
+        VStack(spacing: 8) {
             switch paperResult {
             case nil:
                 Button {
@@ -81,6 +91,7 @@ struct OrderReviewView: View {
                     Text("Place paper order").frame(maxWidth: .infinity).font(.headline)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .tint(request.side == .buy ? .green : .red)
                 .disabled(isPlacing || !(model.preview(request)?.canSubmit ?? false))
                 .accessibilityIdentifier("placeOrderButton")
@@ -88,16 +99,21 @@ struct OrderReviewView: View {
                 let current = model.paper.orders.first { $0.id == order.id } ?? order
                 Label(statusText(current), systemImage: current.status == .filled ? "checkmark.circle.fill" : "clock")
                     .foregroundStyle(current.status == .filled ? .green : .orange)
+                    .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("orderResult")
-                Button("Done", action: onDone).frame(maxWidth: .infinity)
+                Button(action: onDone) { Text("Done").frame(maxWidth: .infinity).font(.headline) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .accessibilityIdentifier("doneButton")
             case .failure(let error)?:
-                Label(error.localizedDescription, systemImage: "xmark.octagon").foregroundStyle(.red)
+                Label(error.localizedDescription, systemImage: "xmark.octagon").foregroundStyle(.red).font(.subheadline)
                 Button("Back to ticket") { paperResult = nil; isPlacing = false }
             }
-        } footer: {
-            Text("Paper orders fill against simulated prices. A buy limit never fills above its limit; a sell limit never fills below it.")
         }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
     }
 
     private func statusText(_ order: Order) -> String {

@@ -112,20 +112,25 @@ struct OrderTicketView: View {
                 Section("Estimate") {
                     estimate
                 }
-
-                Section {
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 6) {
                     Button {
                         showReview = true
                     } label: {
                         Text("Review \(side.label.lowercased()) order").frame(maxWidth: .infinity).font(.headline)
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .tint(side == .buy ? .green : .red)
                     .disabled(!isValid)
                     .accessibilityIdentifier("reviewOrderButton")
-                } footer: {
                     Text("Nothing is sent until you confirm on the next screen.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+                .background(.bar)
             }
             .navigationTitle("\(side.label) \(instrument.productCode ?? instrument.symbol)")
             .navigationBarTitleDisplayMode(.inline)

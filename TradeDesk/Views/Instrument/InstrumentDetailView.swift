@@ -26,7 +26,7 @@ struct InstrumentDetailView: View {
                 header
                 PriceChartView(points: model.mode == .paper ? model.history(for: instrument) : (live.quoteHistory[instrument.id] ?? []),
                                instrument: instrument, source: quote?.source)
-                tradeButtons
+                tradeNotice
                 derivativesLinks
                 if model.mode == .paper {
                     positionCard
@@ -47,6 +47,10 @@ struct InstrumentDetailView: View {
                 .accessibilityIdentifier("watchToggle")
                 .accessibilityLabel(model.isWatched(instrument) ? "Remove from watchlist" : "Add to watchlist")
             }
+        }
+        // Buy/Sell stay pinned above the tab bar so they're always visible and never hidden under it on small phones.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if canTradeHere { tradeBar }
         }
         .sheet(item: $ticket) { OrderTicketView(instrument: $0.instrument, initialSide: $0.side) }
         .task(id: model.mode) {
@@ -81,21 +85,29 @@ struct InstrumentDetailView: View {
         }
     }
 
-    @ViewBuilder private var tradeButtons: some View {
-        if canTradeHere {
-            HStack(spacing: 12) {
-                Button { ticket = TicketContext(instrument: instrument, side: .buy) } label: {
-                    Text("Buy").frame(maxWidth: .infinity).font(.headline)
-                }
-                .buttonStyle(.borderedProminent).tint(.green)
-                .accessibilityIdentifier("buyButton")
-                Button { ticket = TicketContext(instrument: instrument, side: .sell) } label: {
-                    Text("Sell").frame(maxWidth: .infinity).font(.headline)
-                }
-                .buttonStyle(.borderedProminent).tint(.red)
-                .accessibilityIdentifier("sellButton")
+    private var tradeBar: some View {
+        HStack(spacing: 12) {
+            Button { ticket = TicketContext(instrument: instrument, side: .buy) } label: {
+                Text("Buy").frame(maxWidth: .infinity).font(.headline)
             }
-            .controlSize(.large)
+            .buttonStyle(.borderedProminent).tint(.green)
+            .accessibilityIdentifier("buyButton")
+            Button { ticket = TicketContext(instrument: instrument, side: .sell) } label: {
+                Text("Sell").frame(maxWidth: .infinity).font(.headline)
+            }
+            .buttonStyle(.borderedProminent).tint(.red)
+            .accessibilityIdentifier("sellButton")
+        }
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    /// Why there is no Buy/Sell bar, when there isn't one.
+    @ViewBuilder private var tradeNotice: some View {
+        if canTradeHere {
+            EmptyView()
         } else if instrument.kind == .index {
             Label("Indices can't be bought directly. Trade their futures or options below.", systemImage: "info.circle")
                 .font(.footnote).foregroundStyle(.secondary)

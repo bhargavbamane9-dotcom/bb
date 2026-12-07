@@ -1,8 +1,8 @@
-# TradeDesk: paper and live trading for iPhone (India + US)
+# TradeDesk: paper and live trading for iPhone and Windows (India + US)
 
-TradeDesk is a SwiftUI iPhone app for **stocks, futures and options** on **NSE/BSE (India)** and **US exchanges + CME**.
+TradeDesk is a SwiftUI iPhone app and a Windows desktop app for **stocks, futures and options** on **NSE/BSE (India)** and **US exchanges + CME**.
 It starts in **paper trading** with virtual money (₹10,00,000 and $100,000), and needs no account or API key for that.
-Live trading goes through a small backend you run yourself, so broker secrets never sit on the phone.
+Live trading goes through a small backend you run yourself, so broker secrets never sit on the phone or PC.
 
 > **Important: this app does not predict prices.** Paper prices are a random simulation, so they are
 > not forecasts. The accuracy work went into the parts that *can* be exact: contract sizes, lot sizes and multipliers,
@@ -16,8 +16,9 @@ Live trading goes through a small backend you run yourself, so broker secrets ne
 | iPhone app | `TradeDesk/` | 4 tabs: **Watchlist, Markets, Orders, Portfolio**. Search, charts, Buy/Sell, futures by expiry, option chains, order review, balances, P&L. |
 | Trading engine | `TradingCore/` | Swift package with no UI: contract specs, expiry calendars, market hours and holidays, price simulator, paper-trading engine, margin, persistence, live-order safety. |
 | Tests | `TradingCore/Tests`, `TradeDeskUITests/` | 53 engine tests (sizing, limit fills, P&L, duplicate-order prevention, calendars, a full journey with relaunch) and 2 UI tests that drive the real app in the iPhone Simulator. |
+| Windows app | `desktop/` | The same app for Windows 10/11 (Electron): same markets, paper engine and live-order safety, ported to JavaScript with 55 engine tests and 3 end-to-end tests that drive the real app. Ships as `TradeDesk-Setup-1.0.0.exe`. |
 | Backend | `backend/` | Zero-dependency Node.js server that holds broker keys and talks to **Zerodha Kite Connect** (India) and **Alpaca** (US). It keeps a ledger so that one tap can never become two orders. It has 36 tests. |
-| CI | `.github/workflows/ci.yml` | Builds the app with Xcode on a Mac runner, runs the unit and UI tests in an iPhone Simulator, and runs the engine tests on Linux and macOS and the backend tests. |
+| CI | `.github/workflows/ci.yml` | Builds the app with Xcode on a Mac runner, runs the unit and UI tests in an iPhone Simulator, and runs the engine tests on Linux and macOS and the backend tests. A Windows runner tests the desktop app, builds the installer, installs it silently, tests the installed app and uninstalls it. |
 
 ### Paper trading (works offline, no sign-up)
 
@@ -47,6 +48,38 @@ Live trading goes through a small backend you run yourself, so broker secrets ne
 Setup steps: [docs/LIVE_TRADING.md](docs/LIVE_TRADING.md).
 
 ---
+
+## Install on Windows (desktop app)
+
+Needs Windows 10 or 11, 64-bit. No account or sign-up for paper trading.
+
+1. **Get the installer:** `TradeDesk-Setup-1.0.0.exe`, about 100 MB. On GitHub it is under **Actions** → the latest **CI** run on this branch → **Artifacts** → **TradeDesk-Windows-installer**. That download is a zip; unzip it to get the `.exe`.
+2. **Double-click** the installer. Windows shows *"Windows protected your PC"* because the installer isn't code-signed (signing needs a paid certificate). Click **More info → Run anyway**.
+3. Choose **Only for me** (no administrator password needed) → **Next** → keep the folder → **Install** → **Finish**. TradeDesk opens in **Paper** mode.
+4. Later, open it from the **TradeDesk** icon on the desktop or in the Start menu.
+
+Using it:
+- **Tabs and pages:** the sidebar has **Watchlist, Markets, Orders, Portfolio**. Click a row to open its chart, Buy/Sell, futures and option chain. The **India / US** switch is at the top.
+- **Search:** type in the search box and press **Enter** to open the first result.
+- **Closing windows:** **Esc** closes a ticket or review.
+- **Help and settings:** **?** explains the basics, and **⚙ Settings** has paper speed, reset, live trading and the data folder.
+- **Saved data:** paper accounts are saved in `%APPDATA%\TradeDesk` and kept if you uninstall. Delete that folder to start fresh.
+- **Uninstall:** **Settings → Apps → Installed apps → TradeDesk → Uninstall**.
+
+Live trading on Windows works like on the iPhone:
+1. Run the backend from [docs/LIVE_TRADING.md](docs/LIVE_TRADING.md), on this PC or a server.
+2. In TradeDesk, open **⚙ Settings → Connect broker (live trading)** and enter the backend URL and app token for India and/or the US. On this PC the URL is `http://127.0.0.1:8787`; anything else must be `https://`.
+3. The app token is encrypted with Windows' own data protection (DPAPI). Only the app's background process uses it; the window never sees it.
+
+Run from source and test (needs [Node.js 22](https://nodejs.org)):
+```bash
+cd desktop
+npm install
+npm start          # opens the app
+npm test           # 55 engine tests: sizing, fills, P&L, duplicates, calendars, pricing, a full journey
+npm run e2e        # 3 tests that drive the real app window
+npm run dist       # builds dist/TradeDesk-Setup-1.0.0.exe (on Windows)
+```
 
 ## Run it in Xcode (Mac)
 
@@ -94,6 +127,11 @@ TradingCore/               Swift package, testable on macOS and Linux
     Persistence/           JSON state store (Application Support)
     Live/                  Broker protocol, backend client, order-submission coordinator
 TradeDeskUITests/          End-to-end UI tests
+desktop/                   Windows app (Electron)
+  main.cjs, preload.cjs     Window, saved state, encrypted app token, backend calls
+  src/core/                 Engine ported from TradingCore (catalog, calendars, simulator, paper engine, live safety)
+  src/ui/                   Pages and dialogs
+  test/, e2e/               Engine tests and app tests
 backend/                   Node.js broker backend (Kite, Alpaca) + tests
 docs/                      Trading primer, live-trading setup
 ```

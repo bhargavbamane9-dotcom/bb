@@ -124,3 +124,82 @@ jobs:
             build.log
             test.log
           retention-days: 7
+
+  windows:
+    name: Windows desktop app (tests + installer)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Engine tests
+        run: npm test 2>&1 | tee unit.log
+      - name: App tests (from source)
+        env:
+          TRADEDESK_SCREENSHOTS: screenshots/dev
+        run: npm run e2e 2>&1 | tee e2e-dev.log
+      - name: Build installer
+        run: npm run dist
+      - name: Install silently, like a user would with Next → Install
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist -Filter 'TradeDesk-Setup-*.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'No installer was built' }
+          Write-Host "Installer: $($installer.Name) ($([math]::Round($installer.Length / 1MB, 1)) MB)"
+          Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 3
+          Get-Process TradeDesk -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'TradeDesk.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'TradeDesk.exe was not installed under %LOCALAPPDATA%\Programs' }
+          Write-Host "::notice title=Installed::$($exe.FullName)"
+          "TRADEDESK_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          $shortcut = Join-Path $desktop 'TradeDesk.lnk'
+          if (Test-Path $shortcut) { Write-Host "::notice title=Desktop shortcut::$shortcut" }
+          else { Write-Host "::warning title=Desktop shortcut::not found in $desktop" }
+          $startMenu = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'TradeDesk.lnk' -ErrorAction SilentlyContinue
+          if ($startMenu) { Write-Host "::notice title=Start menu shortcut::$($startMenu[0].FullName)" }
+      - name: App tests (the installed app)
+        env:
+          TRADEDESK_SCREENSHOTS: screenshots/installed
+        run: npm run e2e 2>&1 | tee e2e-installed.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TradeDesk-Windows-installer
+          path: desktop/dist/TradeDesk-Setup-*.exe
+          if-no-files-found: error
+          compression-level: 0
+      - name: Uninstall silently
+        shell: pwsh
+        run: |
+          $dir = Split-Path $env:TRADEDESK_EXE
+          $uninstaller = Get-ChildItem $dir -Filter 'Uninstall*.exe' | Select-Object -First 1
+          if (-not $uninstaller) { throw "No uninstaller in $dir" }
+          Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $env:TRADEDESK_EXE); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path $env:TRADEDESK_EXE) { throw 'TradeDesk.exe is still there after uninstalling' }
+          Write-Host '::notice title=Uninstall::removed cleanly'
+      - name: Summarise
+        if: always()
+        run: |
+          for f in unit.log e2e-dev.log e2e-installed.log; do
+            [ -f "$f" ] && echo "::notice title=${f}::$(grep -E '^# (tests|pass|fail)' "$f" | tr '\n' ' ')"
+          done
+          true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots-and-logs
+          path: |
+            desktop/screenshots
+            desktop/*.log
+          retention-days: 7

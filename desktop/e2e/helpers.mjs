@@ -66,7 +66,7 @@ export async function fakeBackend({ token, dropFirstOrderReply = true }) {
     }
     if (p === '/v1/markets/IN/futures') return send(200, { instruments: [] });
     if (p === '/v1/markets/IN/options/chain') return send(200, { underlying: url.searchParams.get('underlying'), expiries: [], rows: [] });
-    if (p === '/v1/markets/IN/orders/estimate') return send(200, { value: 15000.5, margin: 15000.5, charges: 15.2, availableFunds: 250000, source: 'broker' });
+    if (p === '/v1/markets/IN/orders/estimate') return send(200, { value: 1500, margin: 1500, charges: 15.2, availableFunds: 250000, source: 'broker' });
     if (p === '/v1/markets/IN/account') return send(200, { currency: 'INR', cash: 250000, buyingPower: 250000, equity: 260000, positions: [], asOf: new Date().toISOString() });
     if (p === '/v1/markets/IN/orders' && req.method === 'POST') {
       const order = JSON.parse(body);
